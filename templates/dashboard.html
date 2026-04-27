@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Dashboard | Smart Quiz{% endblock %}
+
+{% block content %}
+<div class="dashboard-layout">
+  <!-- Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-section">
+      <p class="sidebar-label">Quiz Modes</p>
+      <button type="button" class="sidebar-item active mode-btn" data-mode="mcq" id="sidebarMcq">
+        <span class="item-icon">🧠</span>
+        Classic MCQ
+      </button>
+      <button type="button" class="sidebar-item mode-btn" data-mode="timer" id="sidebarTimer">
+        <span class="item-icon">⏱</span>
+        Time Attack
+      </button>
+      <button type="button" class="sidebar-item mode-btn" data-mode="upload" id="sidebarUpload">
+        <span class="item-icon">📤</span>
+        Upload Mode
+      </button>
+    </div>
+
+    <div class="sidebar-section">
+      <p class="sidebar-label">Analytics</p>
+      <button type="button" class="sidebar-item" id="viewLeaderboard">
+        <span class="item-icon">🏆</span>
+        Leaderboard
+      </button>
+      <button type="button" class="sidebar-item" id="viewPerformance">
+        <span class="item-icon">📊</span>
+        My Progress
+      </button>
+    </div>
+
+    {% if user.is_staff or user.userprofile.role == 'admin' %}
+    <div class="sidebar-section">
+      <p class="sidebar-label">Admin</p>
+      <button type="button" class="sidebar-item" id="viewAdmin">
+        <span class="item-icon">🛡</span>
+        Manage Questions
+      </button>
+    </div>
+    {% endif %}
+
+    <div class="sidebar-user">
+      <div class="avatar">{{ user.username|first|upper }}</div>
+      <div class="user-info">
+        <div class="username">{{ user.username }}</div>
+        <div class="user-role">{% if user.is_staff %}Administrator{% else %}Learner{% endif %}</div>
+      </div>
+      <form method="POST" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-ghost btn-sm" title="Sign out">🚪</button>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="dashboard-main">
+    <div class="page-header">
+      <h1 class="page-title">Dashboard</h1>
+      <p class="page-subtitle">Welcome back, <strong>{{ user.username }}</strong>!</p>
+    </div>
+
+    <!-- Stats Row -->
+    <div class="stats-row">
+      <div class="stat-widget card">
+        <div class="stat-icon icon-blue">🎯</div>
+        <div class="stat-value" id="statScore">0</div>
+        <div class="stat-name">Total Score</div>
+      </div>
+      <div class="stat-widget card">
+        <div class="stat-icon icon-amber">🔥</div>
+        <div class="stat-value" id="statStreak">0</div>
+        <div class="stat-name">Current Streak</div>
+      </div>
+      <div class="stat-widget card">
+        <div class="stat-icon icon-violet">⚡</div>
+        <div class="stat-value" id="statLevel" style="font-size:1.1rem;">Easy</div>
+        <div class="stat-name">Difficulty</div>
+      </div>
+      <div class="stat-widget card">
+        <div class="stat-icon icon-green">🎮</div>
+        <div class="stat-value" id="statMode" style="font-size:1rem;">MCQ</div>
+        <div class="stat-name">Active Mode</div>
+      </div>
+    </div>
+
+    <!-- Hard Mode Banner -->
+    <div id="hardModeBanner" class="hard-mode-banner hidden">
+      🔥 Hard Mode Activated — You're on fire! Streak ≥ 5
+    </div>
+
+    <!-- Quiz Panel -->
+    <div id="quizPanel">
+      <div class="quiz-topbar">
+        <div class="quiz-meta">
+          <span class="mode-chip" id="modeChip">🧠 Classic MCQ</span>
+          <span class="streak-chip" id="streakDisplay">🔥 0 streak</span>
+          <span class="score-chip" id="scoreDisplay">⭐ 0 pts</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="endQuizBtn">End Quiz</button>
+      </div>
+
+      <!-- Timer block (visible only in timer mode) -->
+      <div id="timerBlock" class="hidden" style="margin-bottom: 1.25rem;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
+          <span style="font-size:0.85rem; font-weight:600; color:var(--text-2);">Time Remaining</span>
+          <span style="font-size:1.5rem; font-weight:700;" id="timerDisplay">30s</span>
+        </div>
+        <div class="timer-track">
+          <div class="timer-fill" id="timerFill" style="width:100%;"></div>
+        </div>
+      </div>
+
+      <div class="question-card" id="questionCard">
+        <div class="question-meta">
+          <span class="question-counter" id="questionCounter">Q —</span>
+          <span class="difficulty-badge difficulty-easy" id="difficultyBadge">Easy</span>
+        </div>
+        <h2 class="question-text" id="questionText">Select a mode to begin practicing →</h2>
+      </div>
+
+      <div class="options-grid" id="optionsGrid"></div>
+      <div id="feedbackBar" class="quiz-feedback" style="display:none;"></div>
+
+      <div class="quiz-actions hidden" id="nextWrap">
+        <button type="button" class="btn btn-primary" id="nextQuestionBtn">Next question →</button>
+      </div>
+    </div>
+
+    <!-- Upload Panel -->
+    <div id="uploadPanel" class="hidden">
+      <div class="upload-panel">
+        <h2>Upload Mode</h2>
+        <p class="subtitle">Upload a document and our AI will generate quiz questions instantly.</p>
+
+        <form id="uploadForm" action="{% url 'api_upload_file' %}" method="POST" enctype="multipart/form-data">
+          {% csrf_token %}
+          <div style="margin-bottom: 1rem;">
+            <input type="file" name="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.txt" required>
+          </div>
+
+          <div id="uploadFeedback" class="alert alert-empty" style="margin-top: 1rem;"></div>
+
+          <button type="submit" class="btn btn-primary btn-full" id="uploadSubmit" disabled>
+            ✨ Generate Quiz Questions
+          </button>
+        </form>
+
+        <div id="generatedQuestions" class="generated-section" style="display:none;">
+          <h3>📋 Generated Questions</h3>
+          <div class="generated-list" id="questionsList"></div>
+        </div>
+
+        <div id="generatedAnswers" class="generated-section" style="display:none;">
+          <h3>✅ Correct Answers</h3>
+          <div class="generated-list" id="answersList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Leaderboard Panel -->
+    <div id="leaderboardPanel" class="hidden">
+      <div class="my-stats-bar card" style="margin-bottom:1rem; padding:1rem 1.5rem; display:flex; align-items:center; gap:1.5rem; flex-wrap:wrap;">
+        <span style="font-weight:700; color:var(--text);">📊 Your Stats</span>
+        <span style="color:var(--text-2);">Score: <strong id="myScore" style="color:var(--primary);">0</strong></span>
+        <span style="color:var(--text-2);">Streak: <strong id="myStreak" style="color:var(--color-amber);">🔥 0</strong></span>
+      </div>
+
+      <div class="leaderboard-card">
+        <div class="leaderboard-header">
+          <h3>🏆 Leaderboard</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshLeaderboard">↻ Refresh</button>
+        </div>
+        <div id="leaderboardRows">
+          <div style="text-align:center; padding:2rem; color:var(--text-3);">
+            Loading leaderboard…
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-secondary" id="backFromLeaderboard" style="margin-top:1rem;">← Back to Quiz</button>
+    </div>
+  </main>
+</div>
+{% endblock %}

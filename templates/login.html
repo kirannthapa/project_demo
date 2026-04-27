@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Log in | Smart Quiz{% endblock %}
+
+{% block content %}
+<div class="auth-page">
+  <aside class="auth-visual" style="background: linear-gradient(145deg, #eef2ff 0%, #e0e7ff 100%);">
+    <div class="auth-visual-content">
+      <div class="auth-visual-logo">
+        <div class="brand-icon">🧠</div>
+        Smart Quiz
+      </div>
+      <h2>Welcome<br>back, learner.</h2>
+      <p>Pick up right where you left off. Your progress and achievements are waiting for you.</p>
+      <div class="auth-features" style="margin-top: 1.5rem;">
+        <div class="auth-feature-pill"><span class="check">✓</span> Adaptive learning that grows with you</div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="auth-form-panel">
+    <div class="auth-form-inner">
+      <h1 class="auth-form-title">Log in</h1>
+      <p class="auth-form-subtitle">
+        Don't have an account? <a href="{% url 'register' %}">Sign up for free</a>
+      </p>
+
+      <div id="loginError" class="alert alert-empty" role="alert" aria-live="polite"></div>
+
+      <form method="POST" action="{% url 'login' %}" id="loginForm" novalidate class="auth-form">
+        {% csrf_token %}
+        <div class="form-field">
+          <label class="form-label" for="loginEmail">Email address</label>
+          <div class="input-wrapper">
+            <span class="input-icon">✉️</span>
+            <input class="form-input" type="email" id="loginEmail" name="email"
+                   placeholder="you@example.com" required autocomplete="email" autofocus>
+          </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="loginPassword">Password</label>
+          <div class="input-wrapper">
+            <span class="input-icon">🔒</span>
+            <input class="form-input" type="password" id="loginPassword" name="password"
+                   placeholder="Your password" required autocomplete="current-password">
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-full btn-lg" id="loginBtn">Log in →</button>
+      </form>
+    </div>
+  </main>
+</div>
+{% endblock %}

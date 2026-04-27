@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block title %}Sign Up | Smart Quiz{% endblock %}
+
+{% block content %}
+<div class="auth-page">
+  <aside class="auth-visual" style="background: linear-gradient(145deg, #eef2ff 0%, #e0e7ff 100%);">
+    <div class="auth-visual-content">
+      <div class="auth-visual-logo">
+        <div class="brand-icon">🧠</div>
+        Smart Quiz
+      </div>
+      <h2>Join learners<br>today.</h2>
+      <p>Create your account in under a minute and start your adaptive learning journey immediately.</p>
+      <div class="auth-features" style="margin-top: 1.5rem;">
+        <div class="auth-feature-pill"><span class="check">✓</span> Free forever — no credit card needed</div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="auth-form-panel">
+    <div class="auth-form-inner">
+      <h1 class="auth-form-title">Create account</h1>
+      <p class="auth-form-subtitle">
+        Already have an account? <a href="{% url 'login' %}">Log in</a>
+      </p>
+
+      <div id="regError" class="alert alert-empty" role="alert" aria-live="polite"></div>
+
+      <form method="POST" action="{% url 'register' %}" id="regForm" novalidate class="auth-form">
+        {% csrf_token %}
+
+        <div class="form-field">
+          <label class="form-label" for="regUsername">Username</label>
+          <div class="input-wrapper">
+            <span class="input-icon">👤</span>
+            <input class="form-input" type="text" id="regUsername" name="username"
+                   placeholder="Choose a username" required autocomplete="username" autofocus>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label" for="regEmail">Email address</label>
+          <div class="input-wrapper">
+            <span class="input-icon">✉️</span>
+            <input class="form-input" type="email" id="regEmail" name="email"
+                   placeholder="you@example.com" required autocomplete="email">
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+          <div class="form-field">
+            <label class="form-label" for="regPass1">Password</label>
+            <input class="form-input" type="password" id="regPass1" name="password1"
+                   placeholder="Create password" required autocomplete="new-password">
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="regPass2">Confirm</label>
+            <input class="form-input" type="password" id="regPass2" name="password2"
+                   placeholder="Repeat password" required autocomplete="new-password">
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label" for="role">Account type</label>
+          <select class="form-input" id="role" name="role" required>
+            <option value="user">👤 Learner</option>
+            <option value="admin">🛡 Administrator</option>
+          </select>
+        </div>
+
+        <div class="form-field hidden" id="adminCodeField">
+          <label class="form-label" for="adminCode">Admin code</label>
+          <div class="input-wrapper">
+            <span class="input-icon">🔑</span>
+            <input class="form-input" type="password" id="adminCode" name="admin_code"
+                   placeholder="Enter admin access code" autocomplete="off">
+          </div>
+          <span style="font-size:0.78rem; color:var(--text-3);">Required for admin registration.</span>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-full btn-lg" id="registerBtn">Create account →</button>
+
+        <p style="font-size:0.78rem; color:var(--text-3); text-align:center; line-height:1.5;">
+          By signing up you agree to our
+          <a href="#" style="color:var(--primary);">Terms</a> and
+          <a href="#" style="color:var(--primary);">Privacy Policy</a>.
+        </p>
+      </form>
+    </div>
+  </main>
+</div>
+{% endblock %}
