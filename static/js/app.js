@@ -83,7 +83,6 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const initAuthForms = () => {
-    // Login
     const loginForm = $("#loginForm");
     loginForm?.addEventListener("submit", e => {
       const email = $("#loginEmail")?.value || "";
@@ -95,33 +94,31 @@ document.addEventListener("DOMContentLoaded", () => {
       setButtonLoading("#loginBtn", "Logging in…");
     });
 
-    // Register
     const regForm = $("#regForm");
     if (regForm) {
       const stopWith = (e, msg) => { e.preventDefault(); showFormError($("#regError"), msg); };
       regForm.addEventListener("submit", e => {
-        const email = $("#regEmail")?.value || "";
-        const pass1 = $("#regPass1")?.value || "";
-        const pass2 = $("#regPass2")?.value || "";
-        const role = $("#role")?.value;
+        const email     = $("#regEmail")?.value  || "";
+        const pass1     = $("#regPass1")?.value  || "";
+        const pass2     = $("#regPass2")?.value  || "";
+        const role      = $("#role")?.value;
         const adminCode = $("#adminCode")?.value || "";
-        if (!email.includes("@")) return stopWith(e, "⚠ Invalid email format.");
+        if (!email.includes("@"))                  return stopWith(e, "⚠ Invalid email format.");
         if (pass1 !== pass2) { $("#regPass2")?.classList.add("error"); return stopWith(e, "⚠ Passwords do not match."); }
-        if (pass1.length < 8) return stopWith(e, "⚠ Password must be at least 8 characters.");
+        if (pass1.length < 8)                      return stopWith(e, "⚠ Password must be at least 8 characters.");
         if (role === "admin" && !adminCode.trim()) return stopWith(e, "⚠ Admin code is required.");
         setButtonLoading("#registerBtn", "Creating account…");
       });
-      $("#regPass2")?.addEventListener("input", function() {
+      $("#regPass2")?.addEventListener("input", function () {
         const pass1 = $("#regPass1")?.value || "";
         this.classList.toggle("error", this.value.length > 0 && this.value !== pass1);
       });
     }
 
-    // Admin code toggle
     const roleSelect = $("#role");
     if (roleSelect) {
       const adminField = $("#adminCodeField");
-      const adminCode = $("#adminCode");
+      const adminCode  = $("#adminCode");
       const update = () => {
         const isAdmin = roleSelect.value === "admin";
         setVisible(adminField, isAdmin);
@@ -133,22 +130,16 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // ── Mode Buttons (Landing page ONLY) ─────────────────────────────────────
-  // FIX: `$$(".mode-btn")` was selecting sidebar buttons on the dashboard too,
-  // causing a full page redirect on every sidebar click and preventing smooth
-  // in-page mode switching for Timer and Upload. Now we skip the redirect when
-  // already on the dashboard (detected by presence of #questionCard).
   const initModeButtons = () => {
     const onDashboard = !!$("#questionCard");
     $$(".mode-btn").forEach(btn => btn.addEventListener("click", () => {
       const mode = btn.dataset.mode;
       if (isLoggedIn) {
         if (!onDashboard) {
-          // Landing page only — redirect to dashboard with the chosen mode
           const url = new URL(URLS.dashboard, window.location.origin);
           url.searchParams.set("mode", mode);
           window.location.href = url.toString();
         }
-        // On dashboard — quiz engine's own sidebar handlers take care of this
       } else {
         alert("Please login or register to continue.");
         window.location.href = URLS.login;
@@ -319,11 +310,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const isCorrect = selectedIdx === correctIdx && correctIdx !== -1;
       colorOption(btns[selectedIdx], isCorrect ? "correct" : "wrong", isCorrect ? "Correct!" : "Wrong");
       if (!isCorrect) colorOption(btns[correctIdx], "correct", "Correct");
-      if (isCorrect) {
-        showFeedback("✅ Correct! Well done.", "feedback-correct");
-      } else {
-        showFeedback("❌ Incorrect. See the right answer above.", "feedback-wrong");
-      }
+      showFeedback(
+        isCorrect ? "✅ Correct! Well done." : "❌ Incorrect. See the right answer above.",
+        isCorrect ? "feedback-correct" : "feedback-wrong"
+      );
       setVisible(ui.nextWrap, true);
       submitAnswer(selectedOpt, false);
     };
@@ -377,13 +367,11 @@ document.addEventListener("DOMContentLoaded", () => {
         state.score  = data.score  ?? state.score;
         state.streak = data.streak ?? state.streak;
         updateStats();
-        if (!ui.lbPanel?.classList.contains("hidden")) {
-          loadLeaderboard();
-        }
+        if (!ui.lbPanel?.classList.contains("hidden")) loadLeaderboard();
       } catch { /* ignore */ }
     };
 
-    // ── Leaderboard ──────────────────────────────────────────────────────────
+    // ── Leaderboard ───────────────────────────────────────────────────────────
     const loadLeaderboard = async () => {
       const rowsEl = $("#leaderboardRows");
       if (!rowsEl) return;
@@ -393,52 +381,37 @@ document.addEventListener("DOMContentLoaded", () => {
         if (isAuthError(res.status)) { redirectToLogin(); return; }
         const data = await res.json();
         if (!Array.isArray(data) || data.length === 0) {
-          rowsEl.innerHTML = `
-            <div style="text-align:center;padding:2rem;color:var(--text-3);">
-              No registered learners yet.
-            </div>`;
+          rowsEl.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-3);">No registered learners yet.</div>`;
           return;
         }
-
         const rankEmoji = r => r === 1 ? "🥇" : r === 2 ? "🥈" : r === 3 ? "🥉" : `#${r}`;
         const rows = data.map(entry => {
           const highlight = entry.is_me
-            ? "background:var(--primary-soft, rgba(37,99,235,0.06)); font-weight:600;"
-            : "";
+            ? "background:var(--primary-soft);font-weight:600;" : "";
           return `
             <tr style="border-bottom:1px solid var(--border);${highlight}">
-              <td style="padding:0.6rem 1rem; font-size:1.1rem; text-align:center;">
-                ${rankEmoji(entry.rank)}
-              </td>
-              <td style="padding:0.6rem 1rem; color:var(--text);">
+              <td style="padding:0.6rem 1rem;font-size:1.1rem;text-align:center;">${rankEmoji(entry.rank)}</td>
+              <td style="padding:0.6rem 1rem;color:var(--text);">
                 ${escapeHtml(entry.username)}${entry.is_me ? ' <span style="color:var(--primary);font-size:0.78rem;">(you)</span>' : ""}
               </td>
-              <td style="padding:0.6rem 1rem; text-align:right; color:var(--color-green); font-weight:700;">
-                ${entry.score ?? 0}
-              </td>
-              <td style="padding:0.6rem 1rem; text-align:right; color:var(--color-amber); font-weight:600;">
-                🔥 ${entry.streak ?? 0}
-              </td>
+              <td style="padding:0.6rem 1rem;text-align:right;color:var(--color-green);font-weight:700;">${entry.score ?? 0}</td>
+              <td style="padding:0.6rem 1rem;text-align:right;color:var(--color-amber);font-weight:600;">🔥 ${entry.streak ?? 0}</td>
             </tr>`;
         }).join("");
-
         rowsEl.innerHTML = `
           <table style="width:100%;border-collapse:collapse;">
             <thead>
               <tr style="border-bottom:2px solid var(--border);background:var(--surface-2);">
-                <th style="padding:0.5rem 1rem;text-align:center;font-size:0.78rem;color:var(--text-3);font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">Rank</th>
-                <th style="padding:0.5rem 1rem;text-align:left;font-size:0.78rem;color:var(--text-3);font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">User</th>
-                <th style="padding:0.5rem 1rem;text-align:right;font-size:0.78rem;color:var(--text-3);font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">Score</th>
-                <th style="padding:0.5rem 1rem;text-align:right;font-size:0.78rem;color:var(--text-3);font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">Streak</th>
+                <th style="padding:0.5rem 1rem;text-align:center;font-size:0.78rem;color:var(--text-3);font-weight:700;text-transform:uppercase;">Rank</th>
+                <th style="padding:0.5rem 1rem;text-align:left;font-size:0.78rem;color:var(--text-3);font-weight:700;text-transform:uppercase;">User</th>
+                <th style="padding:0.5rem 1rem;text-align:right;font-size:0.78rem;color:var(--text-3);font-weight:700;text-transform:uppercase;">Score</th>
+                <th style="padding:0.5rem 1rem;text-align:right;font-size:0.78rem;color:var(--text-3);font-weight:700;text-transform:uppercase;">Streak</th>
               </tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>`;
       } catch {
-        rowsEl.innerHTML = `
-          <div style="text-align:center;padding:2rem;color:var(--color-red);">
-            ⚠ Failed to load leaderboard. Please try again.
-          </div>`;
+        rowsEl.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--color-red);">⚠ Failed to load leaderboard.</div>`;
       }
     };
 
@@ -450,8 +423,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (mode === "upload") {
         showPanel("upload");
         setVisible(ui.timerBlock, false);
-        updateModeLabel();  // FIX: update Active Mode chip + sidebar highlight
-        updateStats();      // FIX: refresh stat widgets
+        updateModeLabel();
+        updateStats();
+        setTimeout(() => window._uploadRefreshBtn?.(), 50);
         return;
       }
       showPanel("quiz");
@@ -461,16 +435,10 @@ document.addEventListener("DOMContentLoaded", () => {
       loadQuestion();
     };
 
-    // ── Event Wiring ──────────────────────────────────────────────────────────
     $$(".mode-btn", $("#sidebar")).forEach(btn =>
       btn.addEventListener("click", () => switchMode(btn.dataset.mode))
     );
-
-    ui.nextBtn?.addEventListener("click", () => {
-      setVisible(ui.nextWrap, false);
-      loadQuestion();
-    });
-
+    ui.nextBtn?.addEventListener("click", () => { setVisible(ui.nextWrap, false); loadQuestion(); });
     $("#endQuizBtn")?.addEventListener("click", () => {
       stopTimer();
       setText(ui.questionText, "Select a mode to start a new quiz.");
@@ -479,83 +447,297 @@ document.addEventListener("DOMContentLoaded", () => {
       setVisible(ui.nextWrap, false);
       alert("Quiz ended. Good work!");
     });
-
     $("#viewLeaderboard")?.addEventListener("click", () => {
       showPanel("leaderboard");
       $$(".sidebar-item").forEach(el => el.classList.remove("active"));
       $("#viewLeaderboard").classList.add("active");
       loadLeaderboard();
     });
-
     $("#refreshLeaderboard")?.addEventListener("click", loadLeaderboard);
-
-    $("#backFromLeaderboard")?.addEventListener("click", () => {
-      showPanel("quiz");
-      switchMode(state.mode);
-    });
-
+    $("#backFromLeaderboard")?.addEventListener("click", () => { showPanel("quiz"); switchMode(state.mode); });
     $("#viewPerformance")?.addEventListener("click", () => alert("Analytics coming soon!"));
     $("#viewAdmin")?.addEventListener("click", () => alert("Admin panel coming soon!"));
 
-    // Boot
     loadPerformance().then(() => switchMode(state.mode));
   };
 
   // ── Upload ────────────────────────────────────────────────────────────────
   const initUpload = () => {
-    const form = $("#uploadForm");
-    if (!form) return;
+    const textarea   = $("#pasteTextarea");
     const fileInput  = $("#fileInput");
     const submitBtn  = $("#uploadSubmit");
-    const feedbackEl = $("#uploadFeedback");
+    const feedback   = $("#uploadFeedback");
+    const wordCount  = $("#wordCount");
+    const mcqCard    = $("#uploadMcqCard");
+    const shortCard  = $("#uploadShortCard");
+    const mcqRadio   = $("#uploadTypeMcq");
+    const shortRadio = $("#uploadTypeShort");
+    const slider     = $("#uploadNumSlider");
+    const sliderVal  = $("#uploadSliderValue");
 
-    const getFileIcon = name =>
-      /\.pdf$/i.test(name) ? "📕" : /\.(png|jpg|jpeg)$/i.test(name) ? "🖼" : "📄";
+    if (!submitBtn) return;
 
-    const setUploadFeedback = (msg, type) => {
-      if (!feedbackEl) return;
-      feedbackEl.textContent = msg;
-      feedbackEl.className = msg ? `alert alert-${type || "info"}` : "alert alert-empty";
+    // ── Question type card toggle ─────────────────────────────────────────
+    const updateTypeCards = () => {
+      const isMcq = document.querySelector('input[name="question_type"]:checked')?.value === "mcq";
+      if (mcqCard && shortCard) {
+        mcqCard.style.borderColor   = isMcq ? "var(--primary)" : "var(--border)";
+        mcqCard.style.background    = isMcq ? "var(--primary-soft)" : "var(--surface-2)";
+        shortCard.style.borderColor = isMcq ? "var(--border)" : "var(--primary)";
+        shortCard.style.background  = isMcq ? "var(--surface-2)" : "var(--primary-soft)";
+      }
     };
 
-    fileInput?.addEventListener("change", () => {
-      if (submitBtn) submitBtn.disabled = !fileInput.files.length;
+    mcqRadio?.addEventListener("change",   updateTypeCards);
+    shortRadio?.addEventListener("change", updateTypeCards);
+    updateTypeCards();
+
+    // ── Slider live update ────────────────────────────────────────────────
+    slider?.addEventListener("input", () => {
+      if (sliderVal) sliderVal.textContent = slider.value;
     });
 
-    const renderItems = (listEl, wrapEl, items, prefix) => {
-      if (!listEl || !Array.isArray(items) || !items.length) return;
-      listEl.innerHTML = items.map((item, i) => `
-        <div class="generated-item">
-          <span class="item-num">${prefix}${i + 1}</span>
-          <span>${escapeHtml(item)}</span>
-        </div>`).join("");
-      if (wrapEl) wrapEl.style.display = "block";
+    // ── Enable/disable submit + word count ────────────────────────────────
+    const refreshBtn = () => {
+      const text    = textarea ? textarea.value : "";
+      const hasText = text.trim().length > 0;
+      const hasFile = fileInput ? fileInput.files.length > 0 : false;
+      submitBtn.disabled = !(hasText || hasFile);
+      const wordNum = hasText ? text.trim().split(/\s+/).filter(Boolean).length : 0;
+      if (wordCount) wordCount.textContent = wordNum;
+      if (textarea && fileInput) {
+        if (hasText && !hasFile) {
+          fileInput.style.opacity = "0.4";
+          fileInput.title = "Text provided — file is optional";
+        } else if (hasFile && !hasText) {
+          textarea.style.opacity = "0.4";
+          textarea.placeholder = "File selected — paragraph optional";
+        } else {
+          fileInput.style.opacity = "1";
+          fileInput.title = "";
+          textarea.style.opacity = "1";
+          textarea.placeholder = "Paste your notes, paragraph, or topic description here…";
+        }
+      }
     };
 
-    form.addEventListener("submit", async e => {
-      e.preventDefault();
-      if (!fileInput?.files.length) return setUploadFeedback("⚠ Please select a file first.", "error");
-      setUploadFeedback("Uploading and generating questions…", "info");
-      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Generating…"; }
-      const questionsDiv = $("#generatedQuestions");
-      const answersDiv   = $("#generatedAnswers");
-      if (questionsDiv) questionsDiv.style.display = "none";
-      if (answersDiv)   answersDiv.style.display   = "none";
+    window._uploadRefreshBtn = refreshBtn;
+
+    if (textarea) {
+      textarea.addEventListener("input",  refreshBtn);
+      textarea.addEventListener("keyup",  refreshBtn);
+      textarea.addEventListener("paste",  () => setTimeout(refreshBtn, 0));
+    }
+    fileInput?.addEventListener("change", refreshBtn);
+    refreshBtn();
+
+    // ── Feedback helpers ──────────────────────────────────────────────────
+    const showFb = (msg, type) => {
+      if (!feedback) return;
+      feedback.textContent = msg;
+      feedback.style.display = "block";
+      feedback.style.background = type === "success" ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.1)";
+      feedback.style.color  = type === "success" ? "#4ade80" : "#f87171";
+      feedback.style.border = type === "success"
+        ? "1px solid rgba(34,197,94,0.25)" : "1px solid rgba(239,68,68,0.2)";
+    };
+    const hideFb = () => { if (feedback) feedback.style.display = "none"; };
+
+    // ── Parse a raw MCQ string like:
+    // "Question text? | A) opt1 | B) opt2 | C) opt3 | D) opt4 | Answer: C"
+    // into { questionText, options: ["A) opt1", ...] }.
+    // If the string has no "|" separators, it's treated as a plain
+    // (non-MCQ / short answer) question and returned as-is.
+    const parseMcqString = raw => {
+      const str = String(raw);
+      if (!str.includes("|")) {
+        return { questionText: str, options: [] };
+      }
+      const parts = str.split("|").map(p => p.trim()).filter(Boolean);
+      const questionText = parts[0] || "";
+      const options = parts.slice(1).filter(p => !/^answer\s*:/i.test(p));
+      return { questionText, options };
+    };
+
+    // ── Render results — question above, options stacked vertically,
+    //    correct answer highlighted at the bottom ──────────────────────────
+    const renderPairs = (questions, answers, qListEl, aWrapEl, qWrapEl) => {
+      if (!qListEl || !Array.isArray(questions) || !questions.length) return;
+
+      // Hide the separate answers section — no longer needed
+      if (aWrapEl) aWrapEl.style.display = "none";
+
+      qListEl.innerHTML = questions.map((rawQ, i) => {
+        const answer = answers[i] || "";
+        const { questionText, options } = parseMcqString(rawQ);
+
+        const optionsHtml = options.length
+          ? `<div style="display:flex;flex-direction:column;gap:0.5rem;margin-bottom:var(--sp-3);">
+              ${options.map(opt => {
+                // Highlight the option that matches the correct answer
+                const isCorrect = answer && (
+                  opt.trim() === answer.trim() ||
+                  opt.trim().toLowerCase().startsWith(answer.trim().charAt(0).toLowerCase() + ")")
+                );
+                return `
+                  <div style="
+                    padding: 0.55rem 0.9rem;
+                    border-radius: var(--radius-md);
+                    border: 1px solid ${isCorrect ? 'rgba(5,150,105,0.35)' : 'var(--border)'};
+                    background: ${isCorrect ? 'rgba(5,150,105,0.08)' : 'var(--surface-1)'};
+                    font-size: 0.88rem;
+                    color: var(--text);
+                    line-height: 1.5;
+                  ">${escapeHtml(opt)}${isCorrect ? ' ✅' : ''}</div>`;
+              }).join("")}
+            </div>`
+          : "";
+
+        return `
+          <div style="
+            padding: var(--sp-5);
+            margin-bottom: var(--sp-3);
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            animation: fadeInUp 0.3s ease both;
+            animation-delay: ${i * 0.04}s;
+          ">
+            <div style="
+              display: flex;
+              align-items: flex-start;
+              gap: var(--sp-3);
+              margin-bottom: var(--sp-3);
+            ">
+              <span style="
+                flex-shrink: 0;
+                min-width: 26px;
+                height: 26px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background: var(--primary-soft);
+                border: 1px solid rgba(37,99,235,0.2);
+                border-radius: var(--radius-pill);
+                font-size: 0.75rem;
+                font-weight: 700;
+                color: var(--primary);
+              ">${i + 1}</span>
+              <span style="
+                font-size: 0.92rem;
+                font-weight: 600;
+                color: var(--text);
+                line-height: 1.5;
+              ">${escapeHtml(questionText)}</span>
+            </div>
+
+            ${optionsHtml}
+
+            <div style="
+              display: flex;
+              align-items: flex-start;
+              gap: var(--sp-3);
+              padding: var(--sp-3) var(--sp-4);
+              background: rgba(5,150,105,0.06);
+              border: 1px solid rgba(5,150,105,0.2);
+              border-radius: var(--radius-md);
+            ">
+              <span style="
+                flex-shrink: 0;
+                font-size: 0.78rem;
+                font-weight: 700;
+                color: var(--color-green);
+                margin-top: 1px;
+                white-space: nowrap;
+              ">✅ Answer</span>
+              <span style="
+                font-size: 0.88rem;
+                color: var(--text);
+                line-height: 1.5;
+              ">${escapeHtml(answer)}</span>
+            </div>
+          </div>`;
+      }).join("");
+
+      if (qWrapEl) qWrapEl.style.display = "block";
+    };
+
+    // ── Submit handler ────────────────────────────────────────────────────
+    submitBtn.addEventListener("click", async () => {
+      const text    = textarea ? textarea.value : "";
+      const hasText = text.trim().length > 0;
+      const hasFile = fileInput ? fileInput.files.length > 0 : false;
+
+      const questionType = document.querySelector('input[name="question_type"]:checked')?.value || "mcq";
+      const numQuestions = slider ? parseInt(slider.value, 10) : 5;
+
+      if (!hasText && !hasFile) {
+        showFb("⚠ Please paste some text or choose a file.", "error");
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append("csrfmiddlewaretoken", getCsrfToken());
+      fd.append("question_type", questionType);
+      fd.append("num_questions", numQuestions);
+      if (hasText) fd.append("paste_text", text.trim());
+      if (hasFile) fd.append("file", fileInput.files[0]);
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "⏳ Generating…";
+      hideFb();
+
+      const qDiv = $("#generatedQuestions");
+      const aDiv = $("#generatedAnswers");
+      if (qDiv) qDiv.style.display = "none";
+      if (aDiv) aDiv.style.display = "none";
+
       try {
-        const res = await apiFetch(URLS.upload, { method: "POST", body: new FormData(form) });
-        if (isAuthError(res.status)) { setUploadFeedback("Please log in to use upload mode.", "error"); return; }
-        const data = await res.json();
-        if (data.success) {
-          setUploadFeedback(`✅ ${data.message || "Generated successfully!"}`, "success");
-          renderItems($("#questionsList"), questionsDiv, data.questions, "Q");
-          renderItems($("#answersList"),   answersDiv,   data.answers,   "A");
-        } else {
-          setUploadFeedback(`❌ ${data.message || "Upload failed."}`, "error");
+        let res;
+        try {
+          res = await fetch(URLS.upload, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-CSRFToken": getCsrfToken() },
+            body: fd
+          });
+        } catch {
+          showFb("⚠ Network error — check your connection and try again.", "error");
+          return;
         }
-      } catch {
-        setUploadFeedback("⚠ Network error. Please try again.", "error");
+
+        if (isAuthError(res.status)) {
+          showFb("⚠ Session expired. Please log in again.", "error");
+          return;
+        }
+
+        let data;
+        try {
+          data = await res.json();
+        } catch {
+          showFb(`⚠ Server error (${res.status}). Please try again.`, "error");
+          return;
+        }
+
+        if (data.success) {
+          showFb(`✅ ${data.message || "Generated successfully!"}`, "success");
+          // Render each question paired with its answer — aDiv is hidden inside
+          renderPairs(
+            data.questions,
+            data.answers,
+            $("#questionsList"),
+            aDiv,
+            qDiv
+          );
+          if (textarea)  textarea.value  = "";
+          if (fileInput) fileInput.value = "";
+        } else {
+          showFb(`⚠ ${data.message || "Something went wrong. Please try again."}`, "error");
+        }
+
       } finally {
-        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "✨ Generate Quiz Questions"; }
+        submitBtn.textContent = "✨ Generate Quiz Questions";
+        refreshBtn();
       }
     });
   };

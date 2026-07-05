@@ -105,11 +105,10 @@
         <button type="button" class="btn btn-ghost btn-sm" id="endQuizBtn">End Quiz</button>
       </div>
 
-      <!-- Timer block (visible only in timer mode) -->
-      <div id="timerBlock" class="hidden" style="margin-bottom: 1.25rem;">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
-          <span style="font-size:0.85rem; font-weight:600; color:var(--text-2);">Time Remaining</span>
-          <span style="font-size:1.5rem; font-weight:700;" id="timerDisplay">30s</span>
+      <div id="timerBlock" class="hidden" style="margin-bottom:1.25rem;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.5rem;">
+          <span style="font-size:0.85rem;font-weight:600;color:var(--text-2);">Time Remaining</span>
+          <span style="font-size:1.5rem;font-weight:700;" id="timerDisplay">30s</span>
         </div>
         <div class="timer-track">
           <div class="timer-fill" id="timerFill" style="width:100%;"></div>
@@ -136,37 +135,158 @@
     <div id="uploadPanel" class="hidden">
       <div class="upload-panel">
         <h2>Upload Mode</h2>
-        <p class="subtitle">Upload a document and our AI will generate quiz questions instantly.</p>
+        <p class="subtitle">Paste a paragraph <strong>or</strong> upload a file — then choose your quiz style.</p>
 
         <form id="uploadForm" action="{% url 'api_upload_file' %}" method="POST" enctype="multipart/form-data">
           {% csrf_token %}
-          <div style="margin-bottom: 1rem;">
-            <input type="file" name="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.txt" required>
+
+          <!-- Textarea -->
+          <div style="margin-bottom:1rem;">
+            <label for="pasteTextarea" style="display:block;font-size:0.85rem;font-weight:600;margin-bottom:0.4rem;color:var(--text-2);">
+              ✏️ Paste text or paragraph
+            </label>
+            <textarea
+              id="pasteTextarea"
+              name="paste_text"
+              rows="5"
+              placeholder="Paste your notes, paragraph, or topic description here…"
+              style="width:100%;padding:0.75rem 1rem;border-radius:10px;border:1.5px solid var(--border);background:var(--surface-2);color:var(--text);font-size:0.95rem;font-family:inherit;resize:vertical;outline:none;transition:border-color 0.2s,opacity 0.2s;box-sizing:border-box;"
+              onfocus="this.style.borderColor='var(--primary)'"
+              onblur="this.style.borderColor='var(--border)'"
+            ></textarea>
+            <div style="text-align:right;font-size:0.78rem;color:var(--text-3);margin-top:0.25rem;">
+              <span id="wordCount">0</span> words
+            </div>
           </div>
 
-          <div id="uploadFeedback" class="alert alert-empty" style="margin-top: 1rem;"></div>
+          <!-- Divider -->
+          <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1rem;">
+            <hr style="flex:1;border:none;border-top:1px solid var(--border);">
+            <span style="font-size:0.8rem;color:var(--text-3);white-space:nowrap;">or upload a file</span>
+            <hr style="flex:1;border:none;border-top:1px solid var(--border);">
+          </div>
 
-          <button type="submit" class="btn btn-primary btn-full" id="uploadSubmit" disabled>
+          <!-- File Input -->
+          <div style="margin-bottom:1.5rem;">
+            <label for="fileInput" style="display:block;font-size:0.85rem;font-weight:600;margin-bottom:0.4rem;color:var(--text-2);">
+              📎 Attach a file <span style="font-weight:400;color:var(--text-3);">(PDF, image, or .txt)</span>
+            </label>
+            <input
+              type="file"
+              name="file"
+              id="fileInput"
+              accept=".pdf,.png,.jpg,.jpeg,.txt"
+              style="font-size:0.9rem;transition:opacity 0.2s;"
+            >
+          </div>
+
+          <!-- Divider -->
+          <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1.25rem;">
+            <hr style="flex:1;border:none;border-top:1px solid var(--border);">
+            <span style="font-size:0.8rem;color:var(--text-3);white-space:nowrap;">quiz options</span>
+            <hr style="flex:1;border:none;border-top:1px solid var(--border);">
+          </div>
+
+          <!-- Question Type Selector -->
+          <div style="margin-bottom:1.25rem;">
+            <label style="display:block;font-size:0.85rem;font-weight:600;margin-bottom:0.6rem;color:var(--text-2);">🎯 Question Type</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+
+              <label id="uploadMcqCard" style="
+                display:flex;align-items:flex-start;gap:0.6rem;
+                padding:0.75rem 1rem;
+                border:2px solid var(--primary);
+                border-radius:var(--radius-lg);
+                cursor:pointer;
+                background:var(--primary-soft);
+                transition:all var(--transition-base);
+              ">
+                <input type="radio" name="question_type" value="mcq" id="uploadTypeMcq" checked
+                  style="margin-top:3px;accent-color:var(--primary);">
+                <div>
+                  <div style="font-weight:700;font-size:0.88rem;color:var(--text);margin-bottom:2px;">Multiple Choice</div>
+                  <div style="font-size:0.78rem;color:var(--text-2);">4 options, one correct answer</div>
+                </div>
+              </label>
+
+              <label id="uploadShortCard" style="
+                display:flex;align-items:flex-start;gap:0.6rem;
+                padding:0.75rem 1rem;
+                border:2px solid var(--border);
+                border-radius:var(--radius-lg);
+                cursor:pointer;
+                background:var(--surface-2);
+                transition:all var(--transition-base);
+              ">
+                <input type="radio" name="question_type" value="short" id="uploadTypeShort"
+                  style="margin-top:3px;accent-color:var(--primary);">
+                <div>
+                  <div style="font-weight:700;font-size:0.88rem;color:var(--text);margin-bottom:2px;">Short Answer</div>
+                  <div style="font-size:0.78rem;color:var(--text-2);">Open-ended with model answer</div>
+                </div>
+              </label>
+
+            </div>
+          </div>
+
+          <!-- Number of Questions Slider -->
+          <div style="margin-bottom:1.5rem;">
+            <label style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;font-weight:600;color:var(--text-2);margin-bottom:0.5rem;">
+              <span>📊 Number of Questions</span>
+              <span id="uploadSliderValue" style="
+                font-size:1rem;font-weight:800;color:var(--primary);
+                background:var(--primary-soft);
+                border:1px solid rgba(37,99,235,0.2);
+                border-radius:var(--radius-pill);
+                padding:2px 12px;
+              ">5</span>
+            </label>
+            <input
+              type="range"
+              name="num_questions"
+              id="uploadNumSlider"
+              min="1" max="20" value="5"
+              oninput="document.getElementById('uploadSliderValue').textContent = this.value"
+              style="width:100%;height:6px;accent-color:var(--primary);cursor:pointer;"
+            >
+            <div style="display:flex;justify-content:space-between;font-size:0.75rem;color:var(--text-3);margin-top:4px;">
+              <span>1</span><span>20</span>
+            </div>
+          </div>
+
+          <!-- Feedback -->
+          <div id="uploadFeedback" style="display:none;margin-bottom:1rem;padding:0.65rem 1rem;border-radius:10px;font-size:0.875rem;"></div>
+
+          <!-- Submit -->
+          <button type="button" class="btn btn-primary btn-full" id="uploadSubmit" disabled>
             ✨ Generate Quiz Questions
           </button>
         </form>
 
+        <!-- Generated Questions -->
         <div id="generatedQuestions" class="generated-section" style="display:none;">
-          <h3>📋 Generated Questions</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--sp-4);">
+            <h3 style="margin:0;">📋 Generated Questions</h3>
+            <button
+              onclick="navigator.clipboard.writeText(document.getElementById('questionsList').innerText).then(()=>{ this.textContent='✅ Copied!'; setTimeout(()=>this.textContent='📋 Copy',2000); })"
+              class="btn btn-ghost btn-sm">📋 Copy</button>
+          </div>
           <div class="generated-list" id="questionsList"></div>
         </div>
 
+        <!-- Generated Answers -->
         <div id="generatedAnswers" class="generated-section" style="display:none;">
           <h3>✅ Correct Answers</h3>
           <div class="generated-list" id="answersList"></div>
         </div>
+
       </div>
     </div>
 
     <!-- Leaderboard Panel -->
     <div id="leaderboardPanel" class="hidden">
-      <div class="my-stats-bar card" style="margin-bottom:1rem; padding:1rem 1.5rem; display:flex; align-items:center; gap:1.5rem; flex-wrap:wrap;">
-        <span style="font-weight:700; color:var(--text);">📊 Your Stats</span>
+      <div class="my-stats-bar card" style="margin-bottom:1rem;padding:1rem 1.5rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap;">
+        <span style="font-weight:700;color:var(--text);">📊 Your Stats</span>
         <span style="color:var(--text-2);">Score: <strong id="myScore" style="color:var(--primary);">0</strong></span>
         <span style="color:var(--text-2);">Streak: <strong id="myStreak" style="color:var(--color-amber);">🔥 0</strong></span>
       </div>
@@ -177,9 +297,7 @@
           <button type="button" class="btn btn-ghost btn-sm" id="refreshLeaderboard">↻ Refresh</button>
         </div>
         <div id="leaderboardRows">
-          <div style="text-align:center; padding:2rem; color:var(--text-3);">
-            Loading leaderboard…
-          </div>
+          <div style="text-align:center;padding:2rem;color:var(--text-3);">Loading leaderboard…</div>
         </div>
       </div>
 

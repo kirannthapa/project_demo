@@ -36,11 +36,6 @@ logger = logging.getLogger(__name__)
 # ══════════════════════════════════════════════════════════════════════════════
 
 def api_login_required(view_func):
-    """
-    Decorator for API views.
-    Returns JSON 401 instead of redirecting to the login page,
-    which is what the frontend expects (it checks status === 401 | 403).
-    """
     @wraps(view_func)
     def _wrapper(request, *args, **kwargs):
         if not request.user.is_authenticated:
@@ -55,7 +50,6 @@ def _get_or_create_profile(user: User) -> UserProfile:
 
 
 def _difficulty_from_streak(streak: int) -> str:
-    """Mirror the frontend getDifficulty() logic."""
     if streak >= settings.STREAK_HARD:
         return "hard"
     if streak >= settings.STREAK_MEDIUM:
@@ -79,23 +73,16 @@ def _parse_json_body(request) -> dict:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def index(request):
-    """Landing page."""
     return render(request, "index.html")
 
 
 def dashboard_view(request):
-    """Dashboard — requires login; redirect unauthenticated visitors."""
     if not request.user.is_authenticated:
         return redirect("login")
     return render(request, "dashboard.html")
 
 
 def login_view(request):
-    """
-    Login page.
-    The form sends `email` + `password` (not username), so we look up the
-    username from the email before calling Django's authenticate().
-    """
     if request.user.is_authenticated:
         return redirect("dashboard")
 
@@ -107,7 +94,6 @@ def login_view(request):
             messages.error(request, "⚠ Email and password are required.")
             return render(request, "login.html")
 
-        # Resolve email → username
         try:
             user_obj = User.objects.get(email__iexact=email)
         except User.DoesNotExist:
@@ -120,7 +106,6 @@ def login_view(request):
         user = authenticate(request, username=user_obj.username, password=password)
         if user is not None:
             auth_login(request, user)
-            # Clear per-session quiz state on a fresh login
             for key in ("answered_ids", "current_question_id", "quiz_mode"):
                 request.session.pop(key, None)
             return redirect("dashboard")
@@ -131,11 +116,6 @@ def login_view(request):
 
 
 def register_view(request):
-    """
-    Registration page.
-    Fields: username, email, password1, password2, role, admin_code (optional).
-    Admin registrations require the secret ADMIN_REGISTRATION_CODE.
-    """
     if request.user.is_authenticated:
         return redirect("dashboard")
 
@@ -147,7 +127,6 @@ def register_view(request):
         role       = request.POST.get("role",       "user")
         admin_code = request.POST.get("admin_code", "").strip()
 
-        # ── Field-level validation ────────────────────────────────────────────
         if not all([username, email, password1, password2]):
             messages.error(request, "⚠ All fields are required.")
             return render(request, "register.html")
@@ -167,7 +146,6 @@ def register_view(request):
         if role not in ("user", "admin"):
             role = "user"
 
-        # ── Admin code gate ───────────────────────────────────────────────────
         if role == "admin":
             if not admin_code:
                 messages.error(request, "⚠ Admin code is required for administrator registration.")
@@ -176,7 +154,6 @@ def register_view(request):
                 messages.error(request, "⚠ Invalid admin code. Registration denied.")
                 return render(request, "register.html")
 
-        # ── Uniqueness checks ─────────────────────────────────────────────────
         if User.objects.filter(username__iexact=username).exists():
             messages.error(request, "⚠ Username is already taken.")
             return render(request, "register.html")
@@ -185,7 +162,6 @@ def register_view(request):
             messages.error(request, "⚠ An account with this email already exists.")
             return render(request, "register.html")
 
-        # ── Create user atomically ────────────────────────────────────────────
         try:
             with transaction.atomic():
                 user = User.objects.create_user(
@@ -193,12 +169,10 @@ def register_view(request):
                     email=email,
                     password=password1,
                 )
-                # Grant Django staff status for admin role
                 if role == "admin":
                     user.is_staff = True
                     user.save(update_fields=["is_staff"])
 
-                # Create (or update) profile with the chosen role
                 profile, _ = UserProfile.objects.get_or_create(user=user)
                 profile.role = role
                 profile.save(update_fields=["role"])
@@ -215,7 +189,6 @@ def register_view(request):
 
 
 def logout_view(request):
-    """Accept POST only (CSRF-protected form in the template)."""
     if request.method == "POST":
         auth_logout(request)
     return redirect("index")
@@ -228,33 +201,15 @@ def logout_view(request):
 @api_login_required
 @require_GET
 def api_questions(request):
-    """
-    GET /api/questions/?mode=mcq|timer|upload
-
-    Returns a single question dict compatible with the frontend's
-    getCorrectIndex() helper:
-      { id, question, options, correct_answer_index, difficulty }
-
-    Adaptive difficulty is derived from the user's current streak.
-    Already-answered question IDs are tracked in the session to avoid
-    repetition within a session.
-    """
     mode = request.GET.get("mode", "mcq").strip().lower()
-
-    # Store active mode in session (used when recording QuizResult)
     request.session["quiz_mode"] = mode
 
     profile    = _get_or_create_profile(request.user)
     difficulty = _difficulty_from_streak(profile.streak)
-
-    # Session-level deduplication
     answered_ids: list = request.session.get("answered_ids", [])
-
-    # Attempt to find a question at the preferred difficulty, then fall back
     question = _pick_question(difficulty, answered_ids)
 
     if question is None:
-        # All questions at all difficulties have been answered — reset
         logger.info(
             "User '%s' exhausted all questions; resetting session answered list.",
             request.user.username,
@@ -264,7 +219,6 @@ def api_questions(request):
         question = _pick_question(difficulty, [])
 
     if question is None:
-        # Database is genuinely empty
         return JsonResponse(
             {
                 "id": 0,
@@ -276,7 +230,6 @@ def api_questions(request):
             status=200,
         )
 
-    # Mark as answered in the session
     if question.id not in answered_ids:
         answered_ids.append(question.id)
     request.session["answered_ids"] = answered_ids
@@ -295,11 +248,6 @@ def api_questions(request):
 
 
 def _pick_question(preferred_difficulty: str, exclude_ids: list) -> Question | None:
-    """
-    Try to return a question at the preferred difficulty.
-    If none is available (all answered or none exist), cascade to other
-    difficulties rather than returning nothing.
-    """
     fallback_order = {
         "easy":   ["easy",   "medium", "hard"],
         "medium": ["medium", "easy",   "hard"],
@@ -319,15 +267,6 @@ def _pick_question(preferred_difficulty: str, exclude_ids: list) -> Question | N
 @api_login_required
 @require_POST
 def api_submit(request):
-    """
-    POST /api/submit/
-
-    Request body (JSON):
-        { "question_id": int, "answer": str, "timed_out": bool }
-
-    Response (JSON):
-        { "correct": bool, "score": int, "streak": int, "correct_answer": str }
-    """
     data        = _parse_json_body(request)
     question_id = data.get("question_id")
     answer      = str(data.get("answer", "")).strip()
@@ -343,10 +282,8 @@ def api_submit(request):
 
     profile = _get_or_create_profile(request.user)
 
-    # ── Evaluate correctness ──────────────────────────────────────────────────
     is_correct = False
     if not timed_out and answer:
-        # The frontend sends the full option text as `answer`
         correct_option = (
             question.options[question.correct_answer_index]
             if 0 <= question.correct_answer_index < len(question.options)
@@ -354,17 +291,15 @@ def api_submit(request):
         )
         is_correct = answer.lower() == correct_option.strip().lower()
 
-    # ── Update score & streak ─────────────────────────────────────────────────
     if is_correct:
         profile.streak += 1
         profile.score  += _points_for_difficulty(question.difficulty)
     else:
-        profile.streak = 0  # Any wrong answer / timeout resets the streak
+        profile.streak = 0
 
     profile.difficulty = _difficulty_from_streak(profile.streak)
     profile.save(update_fields=["score", "streak", "difficulty"])
 
-    # ── Persist result ────────────────────────────────────────────────────────
     mode = request.session.get("quiz_mode", "mcq")
     QuizResult.objects.create(
         user=request.user,
@@ -394,12 +329,6 @@ def api_submit(request):
 @api_login_required
 @require_GET
 def api_performance(request):
-    """
-    GET /api/performance/
-
-    Returns current user's stats:
-        { score, streak, difficulty, total_attempts, correct_answers, accuracy }
-    """
     profile = _get_or_create_profile(request.user)
 
     total_attempts  = QuizResult.objects.filter(user=request.user).count()
@@ -427,15 +356,6 @@ def api_performance(request):
 @api_login_required
 @require_GET
 def api_leaderboard(request):
-    """
-    GET /api/leaderboard/
-
-    Returns an array of all users ranked by score (streak as tie-breaker):
-    [
-      { "rank": 1, "username": "...", "score": 100, "streak": 5, "is_me": true },
-      ...
-    ]
-    """
     profiles = (
         UserProfile.objects.select_related("user")
         .order_by("-score", "-streak", "user__date_joined")
@@ -464,74 +384,104 @@ def api_leaderboard(request):
 @require_POST
 def api_upload(request):
     """
-    POST /api/upload/   (multipart/form-data, field name: "file")
+    POST /api/upload/   (multipart/form-data)
 
-    1. Validates the uploaded file (type, size).
-    2. Extracts text (PDF / image OCR / plain text).
-    3. Sends text to Groq to generate questions & answers.
-    4. Persists the generated items as GeneratedQuestion records.
-    5. Returns:
-         { "success": true, "message": "...", "questions": [...], "answers": [...] }
-       or
-         { "success": false, "message": "..." }
+    Fields:
+      • paste_text     — plain text typed/pasted in the UI
+      • file           — PDF / image / .txt upload
+      • question_type  — "mcq" or "short" (default: "mcq")
+      • num_questions  — integer 1–20 (default: 5)
     """
-    if "file" not in request.FILES:
-        return JsonResponse({"success": False, "message": "No file uploaded."}, status=400)
+    has_file   = "file" in request.FILES
+    paste_text = request.POST.get("paste_text", "").strip()
+    has_paste  = bool(paste_text)
 
-    uploaded_file = request.FILES["file"]
-    original_name = uploaded_file.name
-    filename_lower = original_name.lower()
-
-    # ── Extension whitelist ───────────────────────────────────────────────────
-    allowed = getattr(settings, "ALLOWED_UPLOAD_EXTENSIONS", [".pdf", ".png", ".jpg", ".jpeg", ".txt"])
-    if not any(filename_lower.endswith(ext) for ext in allowed):
+    if not has_file and not has_paste:
         return JsonResponse(
-            {
-                "success": False,
-                "message": (
-                    "Unsupported file type. "
-                    "Please upload a PDF, image (PNG/JPG), or plain text file."
-                ),
-            },
+            {"success": False, "message": "Please paste some text or upload a file."},
             status=400,
         )
 
-    # ── Size check (10 MB) ────────────────────────────────────────────────────
-    max_size = getattr(settings, "FILE_UPLOAD_MAX_MEMORY_SIZE", 10 * 1024 * 1024)
-    if uploaded_file.size > max_size:
-        return JsonResponse(
-            {
-                "success": False,
-                "message": f"File too large. Maximum allowed size is {max_size // (1024 * 1024)} MB.",
-            },
-            status=400,
-        )
+    # ── Read question_type and num_questions from POST ────────────────────────
+    question_type = request.POST.get("question_type", "mcq").strip().lower()
+    if question_type not in ("mcq", "short"):
+        question_type = "mcq"
 
-    # ── Text extraction ───────────────────────────────────────────────────────
     try:
-        extracted_text = extract_text_from_file(uploaded_file, filename_lower)
-    except Exception as exc:
-        logger.exception("Text extraction error for file '%s': %s", original_name, exc)
-        return JsonResponse(
-            {"success": False, "message": "Failed to extract text from the file."},
-            status=500,
-        )
+        num_questions = int(request.POST.get("num_questions", 5))
+        num_questions = max(1, min(20, num_questions))
+    except (TypeError, ValueError):
+        num_questions = 5
 
-    if not extracted_text or len(extracted_text.strip()) < 50:
+    # ── Extract text from file ────────────────────────────────────────────────
+    extracted_text = ""
+    original_name  = "pasted_text"
+
+    if has_file:
+        uploaded_file  = request.FILES["file"]
+        original_name  = uploaded_file.name
+        filename_lower = original_name.lower()
+
+        allowed = getattr(
+            settings, "ALLOWED_UPLOAD_EXTENSIONS",
+            [".pdf", ".png", ".jpg", ".jpeg", ".txt"],
+        )
+        if not any(filename_lower.endswith(ext) for ext in allowed):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": (
+                        "Unsupported file type. "
+                        "Please upload a PDF, image (PNG/JPG), or plain text file."
+                    ),
+                },
+                status=400,
+            )
+
+        max_size = getattr(settings, "FILE_UPLOAD_MAX_MEMORY_SIZE", 10 * 1024 * 1024)
+        if uploaded_file.size > max_size:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": (
+                        f"File too large. "
+                        f"Maximum allowed size is {max_size // (1024 * 1024)} MB."
+                    ),
+                },
+                status=400,
+            )
+
+        try:
+            extracted_text = extract_text_from_file(uploaded_file, filename_lower)
+        except Exception as exc:
+            logger.exception("Text extraction error for file '%s': %s", original_name, exc)
+            return JsonResponse(
+                {"success": False, "message": "Failed to extract text from the file."},
+                status=500,
+            )
+
+    # ── Combine sources ───────────────────────────────────────────────────────
+    combined_text = "\n\n".join(filter(None, [extracted_text, paste_text]))
+
+    if len(combined_text.strip()) < 50:
         return JsonResponse(
             {
                 "success": False,
                 "message": (
-                    "Not enough text could be extracted from the file. "
-                    "Please try a different document."
+                    "Not enough text to generate questions. "
+                    "Please paste a longer paragraph or upload a different file."
                 ),
             },
             status=422,
         )
 
-    # ── Groq AI generation ────────────────────────────────────────────────────
+    # ── AI generation — pass question_type and num_questions ──────────────────
     try:
-        questions, answers = generate_questions_from_text(extracted_text)
+        questions, answers = generate_questions_from_text(
+            combined_text,
+            question_type=question_type,
+            num_questions=num_questions,
+        )
     except Exception as exc:
         logger.exception("AI generation error: %s", exc)
         return JsonResponse(
@@ -545,13 +495,13 @@ def api_upload(request):
                 "success": False,
                 "message": (
                     "The AI could not generate questions from this content. "
-                    "Make sure the document contains enough readable text."
+                    "Please provide more detailed text or try a different file."
                 ),
             },
             status=500,
         )
 
-    # ── Persist generated questions (NOT in the main question bank) ───────────
+    # ── Persist generated questions ───────────────────────────────────────────
     try:
         objs = [
             GeneratedQuestion(
@@ -564,13 +514,12 @@ def api_upload(request):
         ]
         GeneratedQuestion.objects.bulk_create(objs)
     except Exception as exc:
-        # Persistence failure is non-fatal; we still return the results.
         logger.error("Failed to save GeneratedQuestion records: %s", exc)
 
     return JsonResponse(
         {
             "success":   True,
-            "message":   f"Generated {len(questions)} question(s) from your document!",
+            "message":   f"Generated {len(questions)} question(s) successfully!",
             "questions": questions,
             "answers":   answers,
         }

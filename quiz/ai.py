@@ -2,8 +2,7 @@
 Smart Quiz — Groq AI Integration
 
 Generates quiz questions and answers from extracted document text.
-Uses Groq's OpenAI-compatible REST API directly via urllib,
-with retries, truncation, validation, and response filtering.
+Supports MCQ and short-answer modes with user-controlled question count.
 """
 
 import json
@@ -27,41 +26,68 @@ TESTED_MODELS = {
     "gemma2-9b-it",
 }
 
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
-DEFAULT_QUESTION_COUNT = 10
-MIN_QUESTION_COUNT = 3
-MAX_QUESTION_COUNT = 15
-ZONE_CHARS = 4000
-MAX_RETRIES = 3
-MAX_COMPLETION_TOKENS = 2048
-TEMPERATURE = 0.5
-API_URL = "https://api.groq.com/openai/v1/chat/completions"
-USER_AGENT = "Mozilla/5.0"
+DEFAULT_MODEL          = "llama-3.3-70b-versatile"
+DEFAULT_QUESTION_COUNT = 5
+MIN_QUESTION_COUNT     = 1
+MAX_QUESTION_COUNT     = 20
+ZONE_CHARS             = 4000
+MAX_RETRIES            = 3
+MAX_COMPLETION_TOKENS  = 4096        # raised from 2048 — needed for 10+ MCQ questions
+TEMPERATURE            = 0.5
+API_URL                = "https://api.groq.com/openai/v1/chat/completions"
+USER_AGENT             = "Mozilla/5.0"
+
+# Any text with more than this many Devanagari characters is treated as Nepali.
+NEPALI_CHAR_THRESHOLD = 20
 
 
-def generate_questions_from_text(text: str) -> tuple[list[str], list[str]]:
+def generate_questions_from_text(
+    text: str,
+    question_type: str = "mcq",
+    num_questions: int = DEFAULT_QUESTION_COUNT,
+) -> tuple[list[str], list[str]]:
     """
     Generate (questions, answers) from input text.
-    Always returns safe output ([], []) on failure.
+
+    Args:
+        text:          Source text to generate questions from.
+        question_type: "mcq" for multiple choice, "short" for short answer.
+        num_questions: How many questions to generate (1–20).
+
+    Returns:
+        Tuple of (questions list, answers list). Returns ([], []) on failure.
     """
     api_key = getattr(settings, "GROQ_API_KEY", "").strip()
     if not api_key or api_key == "your-groq-api-key-here":
         logger.error("GROQ_API_KEY missing or invalid")
         return [], []
 
+    num_questions = max(MIN_QUESTION_COUNT, min(MAX_QUESTION_COUNT, num_questions))
+    question_type = question_type.strip().lower()
+    if question_type not in ("mcq", "short"):
+        question_type = "mcq"
+
     models = _get_groq_models()
     if not models:
         fallback = getattr(settings, "GROQ_MODEL", DEFAULT_MODEL).strip()
         models = [fallback or DEFAULT_MODEL]
 
-    requested_count = _get_question_count()
     sampled_text = _sample_text_zones(text)
+    nepali = _is_nepali_text(sampled_text)
+
+    # Ask AI for a small buffer so filter losses don't leave us short.
+    # Cap at MAX_QUESTION_COUNT so we never exceed safe output range.
+    requested_from_ai = min(num_questions + 3, MAX_QUESTION_COUNT)
+
+    # Track best partial result across all models and attempts
+    best_questions: list[str] = []
+    best_answers:   list[str] = []
 
     for model in models:
         _warn_if_untested_model(model)
 
         for attempt in range(MAX_RETRIES):
-            prompt = _build_prompt(sampled_text, requested_count)
+            prompt = _build_prompt(sampled_text, requested_from_ai, question_type, nepali)
             raw, retry_after = _call_groq_api(api_key, model, prompt)
 
             if not raw:
@@ -72,41 +98,313 @@ def generate_questions_from_text(text: str) -> tuple[list[str], list[str]]:
                 continue
 
             questions, answers = _parse_response(raw)
-            questions, answers = _quality_filter(questions, answers)
+            questions, answers = _quality_filter(questions, answers, question_type)
 
             logger.info(
-                "Model %s attempt %d — %d questions after filtering",
-                model,
-                attempt + 1,
-                len(questions),
+                "Model %s attempt %d — %d questions after filtering (need %d, type=%s)",
+                model, attempt + 1, len(questions), num_questions, question_type,
             )
 
-            if len(questions) >= requested_count:
-                return questions[:requested_count], answers[:requested_count]
+            # Keep the best partial result seen across all attempts
+            if len(questions) > len(best_questions):
+                best_questions = questions
+                best_answers   = answers
+
+            # Return immediately trimmed to exactly num_questions
+            if len(questions) >= num_questions:
+                logger.info(
+                    "Successfully generated exactly %d questions (type=%s)",
+                    num_questions, question_type,
+                )
+                return questions[:num_questions], answers[:num_questions]
 
             if attempt < MAX_RETRIES - 1:
                 logger.warning(
-                    "Only %d questions generated (need %d) — retrying...",
-                    len(questions),
-                    requested_count,
+                    "Only %d questions after filtering (need %d) — retrying with larger buffer...",
+                    len(questions), num_questions,
                 )
+                # On each retry ask for even more to compensate for filter losses
+                requested_from_ai = min(requested_from_ai + 2, MAX_QUESTION_COUNT)
 
         logger.warning("Model %s did not produce enough valid questions", model)
 
-    logger.error(
-        "Could not reach %d questions after trying all models — returning empty result",
-        requested_count,
-    )
+    # Return best partial result rather than empty lists
+    if best_questions:
+        actual = min(len(best_questions), num_questions)
+        logger.warning(
+            "Returning best partial result: %d of %d requested questions",
+            actual, num_questions,
+        )
+        return best_questions[:actual], best_answers[:actual]
+
+    logger.error("Could not generate any valid questions after trying all models")
     return [], []
 
 
-def _get_question_count() -> int:
-    try:
-        value = int(getattr(settings, "UPLOAD_QUESTION_COUNT", DEFAULT_QUESTION_COUNT))
-        return max(MIN_QUESTION_COUNT, min(MAX_QUESTION_COUNT, value))
-    except (TypeError, ValueError):
-        return DEFAULT_QUESTION_COUNT
+# ══════════════════════════════════════════════════════════════════════════════
+#  Language detection
+# ══════════════════════════════════════════════════════════════════════════════
 
+def _is_nepali_text(text: str) -> bool:
+    """
+    Returns True if the text looks like Nepali/Devanagari script.
+    Used ONLY to decide which prompt variant to build — English input
+    always takes the untouched English-only path below.
+    """
+    devanagari_count = len(re.findall(r"[\u0900-\u097F]", text))
+    return devanagari_count > NEPALI_CHAR_THRESHOLD
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Prompt builder
+#
+#  One unified template drives all four variants (mcq/short × en/ne).
+#  Only the pieces that genuinely differ are swapped in below; the rest
+#  (zone instructions, checklist skeleton, JSON-count discipline) is shared.
+# ══════════════════════════════════════════════════════════════════════════════
+
+DIV = "━" * 41
+
+_ZONE_BLOCK = f"""{DIV}
+STEP 1 — READ EACH ZONE INDEPENDENTLY
+
+The document is split into three labelled zones:
+  === DOCUMENT START ===
+  === DOCUMENT MIDDLE ===
+  === DOCUMENT END ===
+
+ZONE QUOTAS — spread questions evenly across all three zones.
+Do not take all questions from one zone."""
+
+_DIFFICULTY_HEADER = f"""{DIV}
+STEP 2 — DIFFICULTY MIX
+
+  🟢 EASY   (30%) — single specific fact directly stated in the document
+  🟡 MEDIUM (40%) — connect or compare two facts from the document
+  🔴 HARD   (30%) — analyse, evaluate, or reason across the document"""
+
+# Short-answer questions get explicit trigger words + answer-length guidance
+# per difficulty tier; MCQ does not need this (the 4 options do that work).
+_SHORT_DIFFICULTY_DETAIL = {
+    False: """
+     EASY   trigger words: "When", "How many", "Who", "Where", "What did X do" → 1-sentence answer with the exact fact/name/number.
+     MEDIUM trigger words: "How did X lead to Y", "What made X different from Y" → 2 sentences: state the link, then explain it.
+     HARD   trigger words: "Why did", "What does X reveal about Y" → 2 sentences: name key factors, then explain the reasoning.""",
+    True: """
+     EASY   trigger words: कहिले, कति, कसले, कहाँ, के गर्यो → exact fact/name/number in 1 sentence.
+     MEDIUM trigger words: X ले Y लाई कसरी असर गर्‍यो, X र Y बीचको भिन्नता के हो → 2 sentences: link, then explanation.
+     HARD   trigger words: किन भयो, X ले Y बारे के देखाउँछ → 2 sentences: key factors, then reasoning.""",
+}
+
+_LANG_NOTE = {
+    False: "",
+    True: f"""{DIV}
+LANGUAGE:
+Write EVERY question{{opts_word}} and every answer in Nepali (Devanagari script) — the same language as the document.
+Do NOT translate anything into English{{no_mix}}.
+Write like a real Nepali teacher setting an exam — natural sentence flow, not a literal word-for-word translation of an English quiz template.""",
+}
+
+_BANNED_LAZY_OPTIONS_RULE = (
+    '\n✗ ABSOLUTELY BANNED, in any question: "सबै विकल्प", "माथिका सबै", "दुवै", or any option '
+    "that just points back to the other options instead of stating its own specific answer. "
+    "This pattern is lazy and NOT ALLOWED — every option must independently name a real, "
+    "specific thing (a fact, name, number, process, or reason), never a reference to other options."
+    '\n✗ Do not let more than one question in the whole set use a combined "X, Y, र Z" list as an '
+    "option — vary how correct options are phrased so the set doesn't feel repetitive or templated"
+)
+
+_OPENER_VARIETY_RULE = (
+    "\n✔ Vary question openers across the set — use a genuine mix of के, किन, कसरी, कुन, कति, "
+    "कहाँ, कहिले, कसले — do NOT let most questions start with the same word"
+)
+
+
+def _build_prompt(text: str, num_questions: int, question_type: str, nepali: bool) -> str:
+    is_mcq = question_type == "mcq"
+
+    lang_note = _LANG_NOTE[nepali].format(
+        opts_word=", every option," if is_mcq else "",
+        no_mix=" unless the document itself uses an English proper noun" if is_mcq else "",
+    )
+
+    kind = "multiple-choice questions" if is_mcq else "short-answer questions"
+
+    difficulty_block = _DIFFICULTY_HEADER
+    if not is_mcq:
+        difficulty_block += _SHORT_DIFFICULTY_DETAIL[nepali]
+
+    # ---- Question rules ----
+    if is_mcq:
+        question_rules = """✔ Each question has exactly 4 options (A, B, C, D)
+✔ Exactly one option is correct; the other three are plausible but wrong
+✔ Answerable ONLY by someone who read this document
+✔ One clear unambiguous correct answer"""
+        if nepali:
+            question_rules += "\n✔ EVERY option must be its own distinct, specific, standalone fact — a full answer on its own"
+            question_rules += _OPENER_VARIETY_RULE
+        question_rules += """
+✗ No yes/no questions"""
+        question_rules += (
+            '\n✗ No "के के हुन्?", "केही उदाहरण दिनुहोस्" style vague questions'
+            if nepali else
+            '\n✗ No "What are some…" or "What are a few…"'
+        )
+        question_rules += "\n✗ No near-duplicate questions"
+        question_rules += (
+            '\n✗ No "पाठमा उल्लेख भए अनुसार" / "दस्तावेजमा भनिए अनुसार" phrasing'
+            if nepali else
+            '\n✗ No "according to the text" phrasing'
+        )
+        if nepali:
+            question_rules += _BANNED_LAZY_OPTIONS_RULE
+    else:
+        question_rules = """✔ Each question tests exactly ONE idea
+✔ Answerable ONLY by someone who read this document
+✔ One clear unambiguous correct answer"""
+        if nepali:
+            question_rules += _OPENER_VARIETY_RULE
+        question_rules += "\n✗ No yes/no questions\n✗ No multi-part questions"
+        question_rules += (
+            '\n✗ No "के के हुन्?", "केही उदाहरण दिनुहोस्" style vague questions'
+            if nepali else
+            '\n✗ No "What are some…" or "What are a few…"'
+        )
+        question_rules += "\n✗ No near-duplicate questions"
+        question_rules += (
+            '\n✗ No "पाठमा उल्लेख भए अनुसार" / "दस्तावेजमा भनिए अनुसार" phrasing'
+            if nepali else
+            '\n✗ No "according to the text" phrasing'
+        )
+
+    # ---- Answer rules ----
+    if is_mcq:
+        answer_rules = "✔ Be specific — include names, numbers, dates, or key terms"
+        answer_rules += (
+            "\n✔ Write in natural, fluent Nepali — do NOT copy sentences directly from the document"
+            if nepali else
+            "\n✔ Write in your own words — do NOT copy sentences from the document"
+        )
+        answer_rules += (
+            '\n✗ No filler like "दस्तावेजमा भनिएको छ…", "उत्तर यो हो…"'
+            if nepali else
+            '\n✗ No filler: "The document states…", "According to the text…"'
+        )
+    else:
+        answer_rules = """✔ Directly address what the question asks:
+    WHO      → name a person or group
+    WHEN     → include a date or time period
+    HOW MANY → include a number
+    WHY      → give a reason or cause
+    HOW      → describe a process or mechanism
+✔ Be specific — include names, numbers, dates, or key terms"""
+        answer_rules += (
+            "\n✔ Write in natural, fluent Nepali — do NOT copy sentences directly from the document"
+            if nepali else
+            "\n✔ Write in your own words — do NOT copy sentences from the document"
+        )
+        answer_rules += (
+            '\n✗ No filler like "दस्तावेजमा भनिएको छ…", "उत्तर यो हो…"'
+            if nepali else
+            '\n✗ No filler: "The document states…", "According to the text…", "The answer is…"'
+        )
+        answer_rules += "\n✗ Do not restate the question before answering"
+
+    # ---- Checklist ----
+    checklist_lines = [
+        f"  □ EXACTLY {num_questions} questions — count them",
+        f"  □ EXACTLY {num_questions} answers — count them",
+        "  □ Questions spread across START / MIDDLE / END zones",
+        '  □ Every question ends with a "?"',
+    ]
+    if is_mcq:
+        checklist_lines.append("  □ Every question has exactly 4 options and an Answer letter")
+    else:
+        checklist_lines.append("  □ Correct Easy / Medium / Hard ratio")
+    checklist_lines.append("  □ No two questions test the same fact")
+    if nepali:
+        checklist_lines.append("  □ Question openers are varied — not repetitive")
+        if is_mcq:
+            checklist_lines.append('  □ NO option anywhere says "सबै विकल्प" / "माथिका सबै" / "दुवै" or similar')
+        checklist_lines.append("  □ Everything is in natural, fluent Nepali — no English translation feel")
+    checklist = "\n".join(checklist_lines)
+
+    # ---- Output format example ----
+    if is_mcq:
+        if nepali:
+            example = (
+                '"प्रश्न १? | A) विकल्प | B) विकल्प | C) विकल्प | D) विकल्प | Answer: A",\n'
+                '    "प्रश्न २? | A) विकल्प | B) विकल्प | C) विकल्प | D) विकल्प | Answer: C"'
+            )
+            answer_example = '"A) सही विकल्पको पाठ",\n    "C) सही विकल्पको पाठ"'
+        else:
+            example = (
+                '"Q1 question text? | A) option | B) option | C) option | D) option | Answer: A",\n'
+                '    "Q2 question text? | A) option | B) option | C) option | D) option | Answer: C"'
+            )
+            answer_example = '"A) correct option text",\n    "C) correct option text"'
+        output_format = f"""{{
+  "questions": [
+    {example}
+  ],
+  "answers": [
+    {answer_example}
+  ]
+}}"""
+    else:
+        if nepali:
+            output_format = """{
+  "questions": ["प्रश्न १?", "प्रश्न २?", ...],
+  "answers":   ["उत्तर १",   "उत्तर २",   ...]
+}"""
+        else:
+            output_format = """{
+  "questions": ["question 1?", "question 2?", ...],
+  "answers":   ["answer 1",   "answer 2",   ...]
+}"""
+
+    role = "Nepali-medium QUIZ designer writing for Nepali school/college students" if nepali else "expert QUIZ designer"
+    entirely_note = ", entirely in NATURAL NEPALI (Devanagari script)" if nepali else ""
+
+    return f"""You are an {role}. You MUST generate EXACTLY {num_questions} {kind} from the document below{entirely_note}. Not fewer, not more — exactly {num_questions}.
+{lang_note}
+{DIV}
+CRITICAL: COUNT YOUR QUESTIONS BEFORE OUTPUTTING.
+If you have fewer than {num_questions} questions, write more before submitting.
+The "questions" and "answers" arrays MUST each have exactly {num_questions} entries.
+
+{_ZONE_BLOCK}
+
+{difficulty_block}
+
+{DIV}
+STEP 3 — QUESTION RULES
+
+{question_rules}
+
+{DIV}
+STEP 4 — ANSWER RULES
+
+{answer_rules}
+
+{DIV}
+PRE-SUBMIT CHECKLIST — verify before outputting:
+{checklist}
+
+{DIV}
+OUTPUT FORMAT — return ONLY valid JSON, nothing else:
+{output_format}
+
+Both arrays must have EXACTLY {num_questions} entries.
+
+DOCUMENT:
+\"\"\"{text}\"\"\"
+"""
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Internal helpers
+# ══════════════════════════════════════════════════════════════════════════════
 
 def _get_groq_models() -> list[str]:
     models = getattr(settings, "GROQ_MODELS", [])
@@ -123,13 +421,7 @@ def _warn_if_untested_model(model: str) -> None:
 
 
 def _sample_text_zones(text: str, zone_chars: int = ZONE_CHARS) -> str:
-    """
-    Return a representative excerpt covering the ENTIRE document by
-    splicing equal-sized chunks from the beginning, middle, and end.
-    Each zone is clearly labeled so the prompt can enforce per-zone quotas.
-    """
     total = 3 * zone_chars
-
     if len(text) <= total:
         third = max(1, len(text) // 3)
         return (
@@ -137,12 +429,10 @@ def _sample_text_zones(text: str, zone_chars: int = ZONE_CHARS) -> str:
             "=== DOCUMENT MIDDLE ===\n" + text[third:2 * third] + "\n\n"
             "=== DOCUMENT END ===\n" + text[2 * third:]
         )
-
-    mid_start = (len(text) - zone_chars) // 2
-    start_chunk = _trim_to_sentence(text[:zone_chars])
+    mid_start    = (len(text) - zone_chars) // 2
+    start_chunk  = _trim_to_sentence(text[:zone_chars])
     middle_chunk = _trim_to_sentence(text[mid_start: mid_start + zone_chars])
-    end_chunk = _trim_to_sentence(text[-zone_chars:])
-
+    end_chunk    = _trim_to_sentence(text[-zone_chars:])
     return (
         "=== DOCUMENT START ===\n" + start_chunk + "\n\n"
         "=== DOCUMENT MIDDLE ===\n" + middle_chunk + "\n\n"
@@ -151,139 +441,10 @@ def _sample_text_zones(text: str, zone_chars: int = ZONE_CHARS) -> str:
 
 
 def _trim_to_sentence(chunk: str) -> str:
-    """Trim trailing part of a chunk to end at the last full sentence."""
     last_punct = max(chunk.rfind("."), chunk.rfind("!"), chunk.rfind("?"))
     if last_punct > len(chunk) * 0.7:
         return chunk[: last_punct + 1]
     return chunk
-
-
-def _build_prompt(text: str, min_questions: int) -> str:
-    return f"""You are an expert QUIZ designer. Your job is to create a high-quality quiz
-from ANY document you are given — regardless of its subject, language, or style.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CRITICAL REQUIREMENT:
-You MUST generate a MINIMUM of {min_questions} and MAXIMUM of {MAX_QUESTION_COUNT} questions.
-Fewer than {min_questions} is a FAILURE. Count before submitting.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 1 — READ EACH ZONE INDEPENDENTLY
-
-The document is split into three labelled zones:
-  === DOCUMENT START ===
-  === DOCUMENT MIDDLE ===
-  === DOCUMENT END ===
-
-Before writing any question, read each zone and mentally note:
-  - Key facts, figures, statistics, dates, names
-  - Main concepts, definitions, processes, arguments
-  - Examples, case studies, experiments, comparisons
-  - Causes and effects, problems and solutions
-
-ZONE QUOTAS — non-negotiable:
-  • DOCUMENT START  → write 3 to 4 questions from content in this zone only
-  • DOCUMENT MIDDLE → write 3 to 4 questions from content in this zone only
-  • DOCUMENT END    → write 3 to 4 questions from content in this zone only
-
-You must not borrow questions from one zone to cover another.
-If a zone seems thin, look harder — there is always testable content.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 2 — APPLY DIFFICULTY MIX
-
-Across all your questions use this distribution:
-
-  🟢 EASY (30%) — single specific fact, directly stated in the document
-     Trigger words: "When", "How many", "Who", "Where", "What did X do"
-     Answer length: 1 sentence with the exact fact, name, or number.
-
-  🟡 MEDIUM (40%) — connect or compare two facts from the document
-     Trigger words: "How did X lead to Y", "What made X different from Y",
-                    "What was the effect of X on Y", "How did X and Y combine"
-     Answer length: 2 sentences — state the link, then explain it.
-
-  🔴 HARD (30%) — analyse, evaluate, or reason across the document
-     Trigger words: "Why did", "What does X reveal about Y",
-                    "What combination of factors caused",
-                    "How does X challenge the assumption that Y"
-     Answer length: 2 sentences — name the key factors, explain the reasoning.
-
-Required counts:
-  10 questions → 3 Easy, 4 Medium, 3 Hard
-  12 questions → 4 Easy, 5 Medium, 3 Hard
-  15 questions → 4 Easy, 6 Medium, 5 Hard
-
-⚠ If more than 4 questions start with "What is" or "What was",
-  you have too many Easy questions — rewrite until the mix is correct.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 3 — QUESTION RULES
-
-✔ Each question tests exactly ONE idea
-✔ Must be answerable ONLY by someone who read this document
-   — if general knowledge alone is enough, discard it and write a better one
-✔ Must have ONE clear, unambiguous correct answer
-✔ Questions must be self-contained — no "according to the text" phrasing
-✗ No multi-part questions (no "and" joining two sub-questions)
-✗ No yes/no questions
-✗ No "What are some..." or "What are a few..." — too vague, always rewrite
-✗ No near-duplicate questions (do not test the same fact twice)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 4 — ANSWER RULES
-
-✔ Answer must directly address what the question asks:
-    question asks WHO   → answer must name a person or group
-    question asks WHEN  → answer must include a date or time period
-    question asks HOW MANY → answer must include a number
-    question asks WHY   → answer must give a reason or cause
-    question asks HOW   → answer must describe a process or mechanism
-✔ Be specific — include names, numbers, dates, or key terms
-✔ Write in your own words — do NOT copy sentences from the document
-✗ No filler openers: "The document states...", "According to the text...",
-  "This refers to...", "The answer is..."
-✗ Do not restate the question before answering it
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GENERIC EXAMPLES (do NOT copy these — generate questions from your document):
-
-🟢 EASY example pattern:
-  Q: "In what year did [person] announce [discovery]?"
-  A: "[Person] announced [discovery] in [year], after [brief context]."
-
-🟡 MEDIUM example pattern:
-  Q: "How did [event/factor A] contribute to [outcome B]?"
-  A: "[Factor A] caused [intermediate step], which in turn led to [outcome B]."
-
-🔴 HARD example pattern:
-  Q: "Why did [approach/idea X] fail to account for [phenomenon Y]?"
-  A: "[Approach X] assumed [flawed premise], but [phenomenon Y] demonstrated
-      that [correct explanation], revealing [deeper implication]."
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PRE-SUBMIT CHECKLIST — verify every item before outputting:
-  □ Total questions between 10 and 15
-  □ 3–4 questions from DOCUMENT START zone
-  □ 3–4 questions from DOCUMENT MIDDLE zone
-  □ 3–4 questions from DOCUMENT END zone
-  □ Correct Easy / Medium / Hard ratio
-  □ No more than 4 questions starting with "What is" or "What was"
-  □ No questions starting with "What are some..." or "What are a few..."
-  □ Every answer directly addresses what its question asks
-  □ No two questions test the same fact or concept
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-OUTPUT FORMAT — return ONLY valid JSON, nothing else:
-{{
-  "questions": ["question 1", "question 2", ...],
-  "answers":   ["answer 1",   "answer 2",   ...]
-}}
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-DOCUMENT:
-\"\"\"{text}\"\"\"
-"""
 
 
 def _call_groq_api(api_key: str, model: str, prompt: str) -> tuple[Optional[str], Optional[int]]:
@@ -295,10 +456,7 @@ def _call_groq_api(api_key: str, model: str, prompt: str) -> tuple[Optional[str]
                     "role": "system",
                     "content": "You are a careful quiz generator that returns only valid JSON.",
                 },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
+                {"role": "user", "content": prompt},
             ],
             "temperature": TEMPERATURE,
             "max_completion_tokens": MAX_COMPLETION_TOKENS,
@@ -322,8 +480,8 @@ def _call_groq_api(api_key: str, model: str, prompt: str) -> tuple[Optional[str]
             body = json.loads(resp.read().decode("utf-8"))
             return body["choices"][0]["message"]["content"], None
     except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8", errors="replace")
-        retry_after = exc.headers.get("Retry-After")
+        error_body      = exc.read().decode("utf-8", errors="replace")
+        retry_after     = exc.headers.get("Retry-After")
         retry_after_sec = int(retry_after) if retry_after and retry_after.isdigit() else None
         logger.error("Groq API HTTP %s error: %s", exc.code, error_body[:300])
         return None, retry_after_sec
@@ -351,24 +509,32 @@ def _parse_response(raw: str) -> tuple[list[str], list[str]]:
         return [], []
 
     questions = data.get("questions", [])
-    answers = data.get("answers", [])
+    answers   = data.get("answers",   [])
 
     if not isinstance(questions, list) or not isinstance(answers, list):
         logger.error("Unexpected response shape from Groq.")
         return [], []
 
-    min_len = min(len(questions), len(answers))
+    min_len   = min(len(questions), len(answers))
     questions = [str(q).strip() for q in questions[:min_len] if str(q).strip()]
-    answers = [str(a).strip() for a in answers[:min_len] if str(a).strip()]
+    answers   = [str(a).strip() for a in answers[:min_len]   if str(a).strip()]
     return questions, answers
 
 
 def _quality_filter(
-    questions: list[str], answers: list[str]
+    questions: list[str],
+    answers:   list[str],
+    question_type: str = "mcq",
 ) -> tuple[list[str], list[str]]:
     """
-    Four gates — kept lean so they only drop genuinely bad pairs
-    and never over-filter legitimate quiz content.
+    Drop genuinely bad Q&A pairs.
+    For MCQ, each question string contains embedded options —
+    length and shape checks apply to the stem only (before the first |).
+    MCQ answers like "A) 1945" are valid so min word count is relaxed to 1.
+
+    The "all/none of the above" check below only ever matches if those exact
+    English or Nepali phrases are present, so it is a no-op for well-formed
+    English output and only meaningfully filters the Nepali failure pattern.
     """
     filtered = []
     seen_stems: set[str] = set()
@@ -393,26 +559,52 @@ def _quality_filter(
         "as mentioned in",
     )
 
+    # MCQ answers like "A) 1945" are valid — only require 1 word
+    min_answer_words = 1 if question_type == "mcq" else 3
+
+    # "All of the above" style options are lazy/guessable. This has been the
+    # observed failure mode specifically in Nepali generation, so we reject
+    # the whole question if any option (or the answer) matches — checking
+    # both English and Nepali phrasing for safety.
+    lazy_option_markers = (
+        "all of the above",
+        "none of the above",
+        "both a and b",
+        "both b and c",
+        "सबै विकल्प",
+        "माथिका सबै",
+        "दुवै",
+    )
+
     for q, a in zip(questions, answers):
         q_clean = q.strip()
         a_clean = a.strip()
 
-        if not q_clean.endswith("?") or len(q_clean) < 10:
-            logger.debug("Dropped (bad question shape): %s", q_clean[:60])
+        # MCQ: check only the stem before the first pipe
+        q_stem = q_clean.split("|")[0].strip() if question_type == "mcq" else q_clean
+
+        if not q_stem.endswith("?") or len(q_stem) < 10:
+            logger.debug("Dropped (bad question shape): %s", q_stem[:60])
             continue
 
-        if len(a_clean.split()) < 3:
+        if question_type == "mcq":
+            q_full_lower = q_clean.lower()
+            if any(marker in q_full_lower for marker in lazy_option_markers):
+                logger.debug("Dropped ('all/none of the above' option): %s", q_stem[:60])
+                continue
+
+        if len(a_clean.split()) < min_answer_words:
             logger.debug("Dropped (too-short answer): %s", a_clean[:60])
             continue
 
-        q_lower = q_clean.lower()
+        q_lower = q_stem.lower()
         if any(q_lower.startswith(v) for v in vague_openers):
-            logger.debug("Dropped (vague question): %s", q_clean[:60])
+            logger.debug("Dropped (vague question): %s", q_stem[:60])
             continue
 
         stem = " ".join(q_lower.split()[:8])
         if stem in seen_stems:
-            logger.debug("Dropped (duplicate stem): %s", q_clean[:60])
+            logger.debug("Dropped (duplicate stem): %s", q_stem[:60])
             continue
         seen_stems.add(stem)
 

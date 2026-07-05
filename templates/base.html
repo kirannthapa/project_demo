@@ -22,7 +22,6 @@
     </a>
 
     <nav class="navbar-center">
-      <a href="{% url 'index' %}" class="nav-link">Home</a>
       {% if user.is_authenticated %}
         <a href="{% url 'dashboard' %}" class="nav-link">Dashboard</a>
       {% endif %}

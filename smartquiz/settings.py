@@ -121,7 +121,7 @@ GROQ_MODELS = [
 ADMIN_REGISTRATION_CODE = os.environ.get("ADMIN_REGISTRATION_CODE", "123")
 
 # Number of questions Groq should generate per upload
-UPLOAD_QUESTION_COUNT = 10       # must be ≥ _MIN_QUESTIONS in ai.py
+UPLOAD_QUESTION_COUNT = 15     # must be ≥ _MIN_QUESTIONS in ai.py
 
 # Scoring: points awarded per difficulty
 SCORE_POINTS = {"easy": 10, "medium": 20, "hard": 30}
